@@ -1,0 +1,13 @@
+{
+  "name": "pos-pecel-lele-mawar",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace frontend",
+    "dev:server": "npm run dev --workspace backend",
+    "build": "npm run build --workspace frontend"
+  }
+}

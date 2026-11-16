@@ -1,0 +1,11 @@
+# PROMPT EXECUTION (Copy-Paste ini ke AI untuk mulai coding)
+
+Kamu telah membaca seluruh dokumen SOT pada proyek ini (AGENTS.md, docs/PRD.md, docs/UI_GUIDELINE.md, dan docs/IMPLEMENTATION_PLAN.md). 
+
+Tugasmu sekarang, bertindaklah sesuai Peran di AGENTS.md dan mari kita mulai eksekusi Langkah 1 (Inisialisasi & UI Statis).
+Tolong buatkan:
+1. Struktur folder/file standar untuk Vite React dan Node.js Express.
+2. Kode `App.jsx` atau komponen utama untuk Modul Kasir HP, menampilkan layout Mobile-first dengan bar pencarian, grid menu pecel lele, dan bottom bar Cart.
+3. Gunakan styling Tailwind CSS dengan aturan warna: aksen hijau dan CTA tombol proses pesanan menggunakan warna oranye vibrant.
+
+Berikan kodenya sekarang!
