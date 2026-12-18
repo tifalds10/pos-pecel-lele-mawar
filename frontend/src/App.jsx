@@ -102,7 +102,7 @@ const initialMenuItems = [
 const categories = ['Semua', 'Makanan', 'Minuman', 'Tambahan']
 const formatRupiah = (value) => `Rp${value.toLocaleString('id-ID')}`
 const storeAddress = 'Bogor, Jawa Barat'
-const cashierName = 'Admin'
+const cashierName = 'Tifa'
 const sessionStorageKey = 'pecel-lele-mawar-session'
 const persistentDataKeys = {
   menu: 'menuList',
@@ -667,7 +667,7 @@ export default function App() {
                 <h2 className="text-base font-extrabold text-gray-900">Warung Makan Pecel Lele Mawar Bogor</h2>
                 <p className="mt-1 text-xs text-gray-500">{receipt.address}</p>
                 <div className="mt-2 flex justify-between gap-3 text-xs text-gray-500">
-                  <span>Admin: {receipt.cashier}</span>
+                  <span>Kasir: {receipt.cashier}</span>
                   <time>{receipt.date}</time>
                 </div>
               </header>
