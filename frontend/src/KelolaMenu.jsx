@@ -128,7 +128,7 @@ export default function KelolaMenu({ menuItems, onAddMenu, onUpdatePrice, onTogg
                   <th scope="col" className="px-4 py-3 sm:px-5">Nama Menu</th>
                   <th scope="col" className="px-4 py-3">Kategori</th>
                   <th scope="col" className="px-4 py-3">Harga</th>
-                  <th scope="col" className="px-4 py-3">Stok</th>
+                  <th scope="col" className="px-4 py-3">Ketersediaan</th>
                   <th scope="col" className="px-4 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
@@ -162,14 +162,14 @@ export default function KelolaMenu({ menuItems, onAddMenu, onUpdatePrice, onTogg
                           type="button"
                           role="switch"
                           aria-checked={item.available}
-                          aria-label={`${item.available ? 'Stok tersedia' : 'Stok habis'}: ${item.name}`}
+                          aria-label={`${item.available ? 'Tersedia' : 'Tidak tersedia'}: ${item.name}`}
                           onClick={() => onToggleStock(item.id)}
                           className={`relative h-6 w-11 shrink-0 rounded-full transition ${item.available ? 'bg-green-600' : 'bg-gray-300'}`}
                         >
                           <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${item.available ? 'translate-x-[22px]' : 'translate-x-0.5'}`} />
                         </button>
                         <span className={`whitespace-nowrap text-xs font-medium ${item.available ? 'text-green-700' : 'text-gray-500'}`}>
-                          {item.available ? 'Stok Tersedia' : 'Stok Habis'}
+                          {item.available ? 'Tersedia' : 'Tidak Tersedia'}
                         </span>
                       </div>
                     </td>

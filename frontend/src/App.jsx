@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Search, Plus, ShoppingBag, Store, Clock3, X, Banknote, QrCode, Printer, Check, Utensils, LogOut } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Search, Plus, Minus, ShoppingBag, Store, Clock3, X, Banknote, QrCode, Printer, Check, Utensils, LogOut, Trash2, Download } from 'lucide-react'
 import KelolaMenu from './KelolaMenu.jsx'
 import KelolaPengeluaran from './KelolaPengeluaran.jsx'
 import Laporan from './Laporan.jsx'
@@ -119,12 +119,32 @@ const getLocalDateKey = (date = new Date()) => {
 
 if (typeof window !== 'undefined') {
   try {
-    if (window.localStorage.getItem(menuDefaultsStorageKey) !== menuDefaultsSnapshot) {
-      window.localStorage.removeItem('menuList')
+    const previousDefaultsSnapshot = window.localStorage.getItem(menuDefaultsStorageKey)
+    if (previousDefaultsSnapshot !== menuDefaultsSnapshot) {
+      const storedMenuList = window.localStorage.getItem(persistentDataKeys.menu)
+      if (storedMenuList !== null) {
+        const savedMenus = JSON.parse(storedMenuList)
+        const previousDefaults = previousDefaultsSnapshot ? JSON.parse(previousDefaultsSnapshot) : []
+        if (!Array.isArray(savedMenus) || !Array.isArray(previousDefaults)) {
+          throw new Error('Data menu tersimpan tidak memiliki format daftar.')
+        }
+
+        const savedIds = new Set(savedMenus.map((item) => item.id))
+        const previousDefaultIds = new Set(previousDefaults.map((item) => item.id))
+        const newlyAddedDefaults = initialMenuItems.filter((item) => (
+          !previousDefaultIds.has(item.id) && !savedIds.has(item.id)
+        ))
+        if (newlyAddedDefaults.length > 0) {
+          window.localStorage.setItem(
+            persistentDataKeys.menu,
+            JSON.stringify([...savedMenus, ...newlyAddedDefaults]),
+          )
+        }
+      }
       window.localStorage.setItem(menuDefaultsStorageKey, menuDefaultsSnapshot)
     }
   } catch (error) {
-    console.error('Gagal memperbarui penyimpanan menu bawaan.', error)
+    console.error('Gagal memperbarui daftar menu bawaan tanpa menghapus data tersimpan.', error)
   }
 }
 
@@ -153,6 +173,77 @@ function readSession() {
   }
 }
 
+async function downloadReceiptPdf(receipt) {
+  const { jsPDF } = await import('jspdf')
+  const pageWidth = 80
+  const contentWidth = 70
+  const measureDoc = new jsPDF({ unit: 'mm', format: [pageWidth, 100] })
+  const wrappedItems = receipt.items.map((item) => (
+    measureDoc.splitTextToSize(item.name, contentWidth)
+  ))
+  const itemHeight = wrappedItems.reduce((height, lines) => height + (lines.length * 4) + 16, 0)
+  const pageHeight = Math.max(120, 100 + itemHeight + (receipt.method === 'cash' ? 10 : 0))
+  const doc = new jsPDF({ unit: 'mm', format: [pageWidth, pageHeight] })
+  const center = pageWidth / 2
+  const left = 5
+  const right = pageWidth - left
+  let y = 8
+
+  function addCenteredText(text, size, bold = false) {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal')
+    doc.setFontSize(size)
+    const lines = doc.splitTextToSize(text, contentWidth)
+    doc.text(lines, center, y, { align: 'center' })
+    y += lines.length * 4 + 1
+  }
+
+  addCenteredText('Warung Makan Pecel Lele Mawar Bogor', 10, true)
+  addCenteredText('STRUK PEMBAYARAN', 11, true)
+  addCenteredText(`No. Transaksi: ${receipt.id || 'Tidak tercatat'}`, 8)
+  addCenteredText(`Tanggal: ${receipt.date || 'Tidak tercatat'}`, 8)
+  addCenteredText(`Kasir: ${receipt.cashier || 'Tidak tercatat'}`, 8)
+  doc.setDrawColor(156, 163, 175)
+  doc.line(left, y, right, y)
+  y += 5
+
+  receipt.items.forEach((item, index) => {
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(9)
+    doc.text(wrappedItems[index], left, y)
+    y += wrappedItems[index].length * 4
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(8)
+    doc.text(`${item.quantity} x ${formatRupiah(item.price)}`, left, y + 3)
+    doc.text(`Subtotal: ${formatRupiah(item.quantity * item.price)}`, right, y + 3, { align: 'right' })
+    y += 8
+  })
+
+  doc.line(left, y, right, y)
+  y += 6
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(10)
+  doc.text('Total pembayaran', left, y)
+  doc.text(formatRupiah(receipt.total), right, y, { align: 'right' })
+  y += 7
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8)
+  doc.text(`Metode: ${receipt.method === 'cash' ? 'Tunai' : 'QRIS'}`, left, y)
+  y += 5
+
+  if (receipt.method === 'cash') {
+    doc.text(`Uang diterima: ${formatRupiah(receipt.paid)}`, left, y)
+    y += 5
+    doc.text(`Kembalian: ${formatRupiah(receipt.change)}`, left, y)
+    y += 5
+  }
+
+  doc.line(left, y, right, y)
+  y += 7
+  doc.text('Terima kasih, selamat menikmati.', center, y, { align: 'center' })
+  const filename = String(receipt.id || 'transaksi').replace(/[^a-zA-Z0-9_-]/g, '-')
+  doc.save(`struk-${filename}.pdf`)
+}
+
 export default function App() {
   const [query, setQuery] = useState('')
   const [activeCategory, setActiveCategory] = useState('Semua')
@@ -163,10 +254,14 @@ export default function App() {
   const [sales, setSales] = useState([])
   const [persistentDataLoaded, setPersistentDataLoaded] = useState(false)
   const [cart, setCart] = useState({})
+  const [isCartOpen, setIsCartOpen] = useState(false)
   const [isPaymentOpen, setIsPaymentOpen] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('cash')
   const [amountReceived, setAmountReceived] = useState('')
+  const [checkoutError, setCheckoutError] = useState('')
+  const [receiptError, setReceiptError] = useState('')
   const [receipt, setReceipt] = useState(null)
+  const checkoutInProgressRef = useRef(false)
 
   useEffect(() => {
     setMenuItems(readStoredArray(persistentDataKeys.menu, initialMenuItems))
@@ -200,11 +295,19 @@ export default function App() {
     })
   }, [activeCategory, menuItems, query])
 
+  const cartItems = menuItems.filter((item) => cart[item.id] > 0)
   const cartCount = Object.values(cart).reduce((total, quantity) => total + quantity, 0)
-  const cartTotal = menuItems.reduce((total, item) => total + item.price * (cart[item.id] || 0), 0)
-  const receivedAmount = paymentMethod === 'qris' ? cartTotal : Number(amountReceived || 0)
+  const cartTotal = cartItems.reduce((total, item) => total + item.price * cart[item.id], 0)
+  const parsedAmountReceived = Number(amountReceived)
+  const receivedAmount = paymentMethod === 'qris' ? cartTotal : (
+    Number.isFinite(parsedAmountReceived) ? parsedAmountReceived : 0
+  )
   const changeAmount = Math.max(receivedAmount - cartTotal, 0)
-  const canCompletePayment = cartCount > 0 && receivedAmount >= cartTotal
+  const canStartPayment = cartCount > 0
+    && cartItems.length > 0
+    && cartItems.every((item) => item.available)
+    && cartTotal > 0
+  const canCompletePayment = canStartPayment && receivedAmount >= cartTotal
   const pageToRender = userSession?.role === 'owner' ? activePage : 'kasir'
   const navigationPages = userSession?.role === 'owner'
     ? [
@@ -235,15 +338,44 @@ export default function App() {
     setUserSession(null)
     setActivePage('kasir')
     setCart({})
+    setIsCartOpen(false)
     setIsPaymentOpen(false)
     setReceipt(null)
   }
 
   function addToCart(item) {
+    if (!item.available) return
+
     setCart((currentCart) => ({
       ...currentCart,
       [item.id]: (currentCart[item.id] || 0) + 1,
     }))
+  }
+
+  function updateCartQuantity(itemId, quantity) {
+    setCart((currentCart) => {
+      const nextCart = { ...currentCart }
+      if (quantity <= 0) {
+        delete nextCart[itemId]
+      } else {
+        nextCart[itemId] = quantity
+      }
+      return nextCart
+    })
+  }
+
+  function cancelOrder() {
+    if (cartCount === 0 || !window.confirm('Yakin ingin membatalkan dan mengosongkan pesanan?')) return
+
+    setCart({})
+    setCheckoutError('')
+    setIsCartOpen(false)
+    setIsPaymentOpen(false)
+  }
+
+  function emptyCart() {
+    setCart({})
+    setCheckoutError('')
   }
 
   function addMenuItem(newItem) {
@@ -292,48 +424,104 @@ export default function App() {
   }
 
   function openPayment() {
+    if (!canStartPayment) return
+
+    checkoutInProgressRef.current = false
     setPaymentMethod('cash')
     setAmountReceived(String(cartTotal))
+    setCheckoutError('')
+    setReceiptError('')
     setReceipt(null)
+    setIsCartOpen(false)
     setIsPaymentOpen(true)
   }
 
   function completePayment() {
-    if (!canCompletePayment) return
+    if (checkoutInProgressRef.current || !canCompletePayment) return
+    checkoutInProgressRef.current = true
+    setCheckoutError('')
 
-    const completedAt = new Date()
-    const paidItems = menuItems
-      .filter((item) => cart[item.id])
-      .map((item) => ({ ...item, quantity: cart[item.id] }))
+    try {
+      const completedAt = new Date()
+      const paidItems = cartItems
+        .map((item) => ({ ...item, quantity: cart[item.id] }))
+      const orderTotal = paidItems.reduce((total, item) => total + item.price * item.quantity, 0)
+      const orderCount = paidItems.reduce((total, item) => total + item.quantity, 0)
+      const orderReceived = paymentMethod === 'qris' ? orderTotal : receivedAmount
+      const orderChange = paymentMethod === 'qris' ? 0 : Math.max(orderReceived - orderTotal, 0)
 
-    const transaction = {
-      id: globalThis.crypto?.randomUUID?.() ?? `sale-${completedAt.getTime()}`,
-      items: paidItems,
-      total: cartTotal,
-      paid: receivedAmount,
-      change: changeAmount,
-      method: paymentMethod,
-      dateKey: getLocalDateKey(completedAt),
-      completedAt: completedAt.toISOString(),
+      if (paidItems.length === 0 || orderCount === 0 || orderTotal !== cartTotal || orderReceived < orderTotal) {
+        checkoutInProgressRef.current = false
+        setCheckoutError('Pesanan atau nominal pembayaran tidak valid. Periksa kembali keranjang dan pembayaran.')
+        return
+      }
+
+      const transaction = {
+        id: globalThis.crypto?.randomUUID?.() ?? `sale-${completedAt.getTime()}`,
+        items: paidItems,
+        total: orderTotal,
+        paid: orderReceived,
+        change: orderChange,
+        method: paymentMethod,
+        cashier: cashierName,
+        dateKey: getLocalDateKey(completedAt),
+        completedAt: completedAt.toISOString(),
+      }
+      const nextSales = [transaction, ...sales]
+
+      window.localStorage.setItem(persistentDataKeys.sales, JSON.stringify(nextSales))
+      setSales(nextSales)
+      setReceipt({
+        ...transaction,
+        address: storeAddress,
+        cashier: cashierName,
+        date: completedAt.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }),
+      })
+      setReceiptError('')
+      setCart({})
+      setIsPaymentOpen(false)
+    } catch (error) {
+      checkoutInProgressRef.current = false
+      console.error('Gagal menyimpan transaksi. Keranjang tetap dipertahankan.', error)
+      setCheckoutError('Transaksi gagal disimpan. Keranjang tetap tersimpan; silakan coba kembali.')
     }
-
-    setSales((currentSales) => [transaction, ...currentSales])
-    setReceipt({
-      ...transaction,
-      address: storeAddress,
-      cashier: cashierName,
-      date: completedAt.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }),
-    })
-    setCart({})
-    setIsPaymentOpen(false)
   }
 
   function startNewTransaction() {
     setCart({})
+    setIsCartOpen(false)
+    checkoutInProgressRef.current = false
     setPaymentMethod('cash')
     setAmountReceived('')
+    setCheckoutError('')
+    setReceiptError('')
     setIsPaymentOpen(false)
     setReceipt(null)
+  }
+
+  function openStoredReceipt(transaction) {
+    const completedAt = new Date(transaction.completedAt)
+    const date = Number.isNaN(completedAt.getTime())
+      ? 'Tidak tercatat'
+      : completedAt.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
+
+    setReceipt({
+      ...transaction,
+      address: storeAddress,
+      cashier: transaction.cashier || 'Tidak tercatat',
+      date,
+    })
+    setReceiptError('')
+  }
+
+  async function saveReceiptPdf() {
+    try {
+      await downloadReceiptPdf(receipt)
+      setReceiptError('')
+    } catch (error) {
+      console.error('Gagal membuat PDF struk transaksi.', error)
+      setReceiptError('PDF struk gagal dibuat. Silakan coba kembali.')
+    }
   }
 
   if (!userSession) {
@@ -450,7 +638,7 @@ export default function App() {
                     </span>
                   )}
                   {!item.available && (
-                    <span className="absolute inset-x-0 bottom-0 bg-gray-800/75 py-2 text-center text-xs font-semibold text-white">Stok habis</span>
+                    <span className="absolute inset-x-0 bottom-0 bg-gray-800/75 py-2 text-center text-xs font-semibold text-white">Tidak tersedia</span>
                   )}
                   {item.available && (
                     <button
@@ -503,25 +691,33 @@ export default function App() {
             sales={sales}
             expenses={expenses}
             today={getLocalDateKey()}
+            onViewReceipt={openStoredReceipt}
           />
         </main>
       )}
 
       {pageToRender === 'kasir' && <div className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white/95 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-8px_24px_rgba(17,24,39,0.06)] backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center gap-3 sm:px-2">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-green-50 text-green-700">
-              <ShoppingBag size={20} aria-hidden="true" />
-              {cartCount > 0 && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-green-600 px-1 text-[10px] font-bold text-white">{cartCount}</span>}
-            </div>
-            <div className="min-w-0">
-              <p className="truncate text-xs text-gray-500">{cartCount === 1 ? '1 item di keranjang' : `${cartCount} item di keranjang`}</p>
-              <p className="truncate text-base font-bold text-gray-800">{formatRupiah(cartTotal)}</p>
-            </div>
-          </div>
           <button
             type="button"
-            disabled={cartCount === 0}
+            aria-label={`Buka keranjang, ${cartCount} item, total ${formatRupiah(cartTotal)}`}
+            aria-haspopup="dialog"
+            aria-expanded={isCartOpen}
+            onClick={() => setIsCartOpen(true)}
+            className="flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left transition hover:bg-gray-50"
+          >
+            <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-green-50 text-green-700">
+              <ShoppingBag size={20} aria-hidden="true" />
+              {cartCount > 0 && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-green-600 px-1 text-[10px] font-bold text-white">{cartCount}</span>}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-xs text-gray-500">{cartCount === 1 ? '1 item di keranjang' : `${cartCount} item di keranjang`}</span>
+              <span className="block truncate text-base font-bold text-gray-800">{formatRupiah(cartTotal)}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={!canStartPayment}
             onClick={openPayment}
             className="min-h-12 shrink-0 rounded-xl bg-orange-500 px-5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-600 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500 disabled:shadow-none"
           >
@@ -529,6 +725,120 @@ export default function App() {
           </button>
         </div>
       </div>}
+
+      {isCartOpen && pageToRender === 'kasir' && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-gray-900/45 sm:items-center sm:p-4">
+          <button
+            type="button"
+            aria-label="Tutup keranjang"
+            onClick={() => setIsCartOpen(false)}
+            className="absolute inset-0 cursor-default"
+          />
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cart-title"
+            className="relative flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white p-5 shadow-xl sm:max-w-lg sm:rounded-2xl sm:p-6"
+          >
+            <div className="mb-4 flex items-start justify-between">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-green-700">Pesanan saat ini</p>
+                <h2 id="cart-title" className="mt-1 text-xl font-bold text-gray-800">Keranjang</h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup keranjang"
+                onClick={() => setIsCartOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100"
+              >
+                <X size={19} aria-hidden="true" />
+              </button>
+            </div>
+
+            {cartItems.length > 0 ? (
+              <div className="min-h-0 flex-1 divide-y divide-gray-100 overflow-y-auto">
+                {cartItems.map((item) => (
+                  <article key={item.id} className="flex items-center gap-3 py-4 first:pt-0">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate text-sm font-bold text-gray-800">{item.name}</h3>
+                      <p className="mt-1 text-xs text-gray-500">{formatRupiah(item.price)} / item</p>
+                      <p className="mt-1 text-sm font-semibold text-gray-800">
+                        Subtotal {formatRupiah(item.price * cart[item.id])}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        aria-label={`Kurangi jumlah ${item.name}`}
+                        onClick={() => updateCartQuantity(item.id, cart[item.id] - 1)}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 text-gray-700 hover:border-green-300 hover:text-green-700"
+                      >
+                        <Minus size={16} aria-hidden="true" />
+                      </button>
+                      <span className="w-6 text-center text-sm font-bold text-gray-800">{cart[item.id]}</span>
+                      <button
+                        type="button"
+                        aria-label={`Tambah jumlah ${item.name}`}
+                        onClick={() => updateCartQuantity(item.id, cart[item.id] + 1)}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 text-gray-700 hover:border-green-300 hover:text-green-700"
+                      >
+                        <Plus size={16} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Hapus ${item.name} dari keranjang`}
+                        onClick={() => updateCartQuantity(item.id, 0)}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 size={17} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="flex min-h-40 flex-1 flex-col items-center justify-center text-center">
+                <ShoppingBag size={28} className="text-gray-300" aria-hidden="true" />
+                <p className="mt-3 text-sm font-semibold text-gray-700">Keranjang masih kosong</p>
+                <p className="mt-1 text-xs text-gray-500">Pilih menu untuk menambah pesanan.</p>
+              </div>
+            )}
+
+            <div className="mt-4 border-t border-gray-100 pt-4">
+              <div className="mb-4 flex items-center justify-between">
+                <span className="text-sm font-semibold text-gray-600">Total pesanan ({cartCount} item)</span>
+                <span className="text-lg font-extrabold text-gray-900">{formatRupiah(cartTotal)}</span>
+              </div>
+              <button
+                type="button"
+                disabled={cartCount === 0}
+                onClick={emptyCart}
+                className="mb-3 min-h-11 w-full rounded-xl border border-gray-200 px-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"
+              >
+                Kosongkan Keranjang
+              </button>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  disabled={cartCount === 0}
+                  onClick={cancelOrder}
+                  className="min-h-12 rounded-xl border border-red-200 px-3 text-sm font-bold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:border-gray-200 disabled:text-gray-400"
+                >
+                  Batalkan Pesanan
+                </button>
+                <button
+                  type="button"
+                  disabled={!canStartPayment}
+                  onClick={openPayment}
+                  className="min-h-12 rounded-xl bg-orange-500 px-3 text-sm font-bold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:bg-gray-300"
+                >
+                  Proses pembayaran
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
 
       {isPaymentOpen && pageToRender === 'kasir' && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-gray-900/45 sm:items-center sm:p-4">
@@ -559,10 +869,32 @@ export default function App() {
               </button>
             </div>
 
-            <div className="mb-5 rounded-xl bg-gray-50 px-4 py-3">
-              <p className="text-xs text-gray-500">Total pesanan</p>
-              <p className="mt-1 text-2xl font-bold text-gray-800">{formatRupiah(cartTotal)}</p>
-              <p className="mt-1 text-xs text-gray-500">{cartCount} item</p>
+            <div className="mb-5">
+              <div className="max-h-48 divide-y divide-gray-100 overflow-y-auto rounded-xl border border-gray-100 px-3">
+                {cartItems.map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-3 py-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-gray-800">{item.name}</p>
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        {formatRupiah(item.price)} × {cart[item.id]}
+                      </p>
+                    </div>
+                    <p className="shrink-0 text-sm font-bold text-gray-800">
+                      {formatRupiah(item.price * cart[item.id])}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 rounded-xl bg-gray-50 px-4 py-3">
+                <div className="flex items-center justify-between text-xs text-gray-500">
+                  <span>Total item</span>
+                  <span>{cartCount}</span>
+                </div>
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="text-sm font-semibold text-gray-700">Total pembayaran</span>
+                  <span className="text-xl font-bold text-gray-800">{formatRupiah(cartTotal)}</span>
+                </div>
+              </div>
             </div>
 
             <fieldset>
@@ -616,24 +948,51 @@ export default function App() {
               </div>
             ) : (
               <div className="mt-5 flex flex-col items-center rounded-xl border border-green-200 bg-green-50 p-4 text-center">
-  <div className="flex items-center gap-2 text-green-800">
-    <QrCode size={18} aria-hidden="true" />
-    <p className="text-sm font-semibold">Pembayaran QRIS</p>
-  </div>
- <img
-  src={qrisImg}
-  alt="QRIS Warung Makan Pecel Mawar"
-  className="my-3 h-52 w-52 rounded-xl border border-gray-200 bg-white p-2 object-contain shadow-sm"
-/>
-  <p className="text-xs leading-5 text-green-800">
-    Scan QRIS di atas sesuai nominal <span className="font-bold">{formatRupiah(cartTotal)}</span>
-  </p>
+                <div className="flex items-center gap-2 text-green-800">
+                  <QrCode size={18} aria-hidden="true" />
+                  <p className="text-sm font-semibold">Pembayaran QRIS</p>
+                </div>
+                <img
+                  src={qrisImg}
+                  alt="QRIS Warung Makan Pecel Mawar"
+                  className="my-3 h-52 w-52 rounded-xl border border-gray-200 bg-white p-2 object-contain shadow-sm"
+                />
+                <p className="text-xs leading-5 text-green-800">
+                  Scan QRIS di atas sesuai nominal <span className="font-bold">{formatRupiah(cartTotal)}</span>
+                </p>
               </div>
             )}
 
+            {checkoutError && (
+              <p role="alert" className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {checkoutError}
+              </p>
+            )}
+
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPaymentOpen(false)
+                  setIsCartOpen(true)
+                }}
+                className="min-h-11 rounded-xl border border-green-600 px-3 text-sm font-semibold text-green-700 transition hover:bg-green-50"
+              >
+                Kembali ke Keranjang
+              </button>
+              <button
+                type="button"
+                disabled={cartCount === 0}
+                onClick={cancelOrder}
+                className="min-h-11 rounded-xl border border-red-200 px-3 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:text-gray-400"
+              >
+                Batal Pesanan
+              </button>
+            </div>
+
             <button
               type="button"
-              disabled={!canCompletePayment}
+              disabled={!canCompletePayment || checkoutInProgressRef.current}
               onClick={completePayment}
               className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-bold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:bg-gray-300"
             >
@@ -665,6 +1024,8 @@ export default function App() {
             <section aria-label="Struk pembayaran" className="print-receipt rounded-2xl bg-white p-5 shadow-xl sm:p-6">
               <header className="border-b border-dashed border-gray-300 pb-4 text-center">
                 <h2 className="text-base font-extrabold text-gray-900">Warung Makan Pecel Lele Mawar Bogor</h2>
+                <p className="mt-2 text-sm font-extrabold tracking-wide text-gray-800">STRUK PEMBAYARAN</p>
+                <p className="mt-1 text-xs text-gray-500">No. Transaksi: {receipt.id || 'Tidak tercatat'}</p>
                 <p className="mt-1 text-xs text-gray-500">{receipt.address}</p>
                 <div className="mt-2 flex justify-between gap-3 text-xs text-gray-500">
                   <span>Kasir: {receipt.cashier}</span>
@@ -679,7 +1040,9 @@ export default function App() {
                       <p className="font-semibold text-gray-800">{item.name}</p>
                       <p className="mt-0.5 text-xs text-gray-500">{item.quantity} x {formatRupiah(item.price)}</p>
                     </div>
-                    <p className="shrink-0 font-semibold text-gray-800">{formatRupiah(item.quantity * item.price)}</p>
+                    <p className="shrink-0 font-semibold text-gray-800">
+                      Subtotal {formatRupiah(item.quantity * item.price)}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -693,14 +1056,18 @@ export default function App() {
                   <dt>Metode</dt>
                   <dd>{receipt.method === 'cash' ? 'Tunai' : 'QRIS'}</dd>
                 </div>
-                <div className="flex justify-between text-gray-600">
-                  <dt>Uang bayar</dt>
-                  <dd>{formatRupiah(receipt.paid)}</dd>
-                </div>
-                <div className="flex justify-between font-semibold text-gray-800">
-                  <dt>Kembalian</dt>
-                  <dd>{formatRupiah(receipt.change)}</dd>
-                </div>
+                {receipt.method === 'cash' && (
+                  <>
+                    <div className="flex justify-between text-gray-600">
+                      <dt>Uang diterima</dt>
+                      <dd>{formatRupiah(receipt.paid)}</dd>
+                    </div>
+                    <div className="flex justify-between font-semibold text-gray-800">
+                      <dt>Kembalian</dt>
+                      <dd>{formatRupiah(receipt.change)}</dd>
+                    </div>
+                  </>
+                )}
               </dl>
 
               <footer className="border-t border-dashed border-gray-300 pt-4 text-center text-xs text-gray-500">
@@ -719,12 +1086,25 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={saveReceiptPdf}
+                className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-green-600 px-3 text-sm font-bold text-white transition hover:bg-green-700"
+              >
+                <Download size={18} aria-hidden="true" />
+                Download PDF
+              </button>
+              <button
+                type="button"
                 onClick={startNewTransaction}
-                className="min-h-12 rounded-xl border border-green-600 px-3 text-sm font-bold text-green-700 transition hover:bg-green-50"
+                className="col-span-2 min-h-12 rounded-xl border border-green-600 px-3 text-sm font-bold text-green-700 transition hover:bg-green-50"
               >
                 Transaksi Baru
               </button>
             </div>
+            {receiptError && (
+              <p role="alert" className="print-hide mt-3 text-center text-xs font-medium text-red-200">
+                {receiptError}
+              </p>
+            )}
           </div>
         </div>
       )}
